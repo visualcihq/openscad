@@ -46,7 +46,7 @@ jobs:
         run: |
           ctest -j4 --output-on-failure > ctest.log 2>&1 || true
           ctest -j4 -C Examples > ctest-examples.log 2>&1 || true
-          tail -5 ctest.log ctest-examples.log
+          tail -n 5 ctest.log; tail -n 5 ctest-examples.log
 
       - name: Collect images
         run: |
