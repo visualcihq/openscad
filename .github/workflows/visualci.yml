@@ -1,0 +1,64 @@
+name: VisualCI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+jobs:
+  renders:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install dependencies
+        env:
+          DEBIAN_FRONTEND: noninteractive
+          TZ: Etc/UTC
+        run: |
+          sudo ./scripts/uni-get-dependencies.sh qt6
+          sudo apt-get install -y ccache
+
+      # ccache is saved after every run, so the next build only compiles what
+      # changed.
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/ccache
+          key: ccache-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: ccache-
+
+      # The same configuration as linux-tests.yml, without coverage.
+      - name: Build
+        run: |
+          ccache --max-size=2G
+          cmake -B b -DCMAKE_BUILD_TYPE=Release -DCMAKE_UNITY_BUILD=OFF -DUSE_BUILTIN_OPENCSG=1 \
+            -DEXPERIMENTAL=ON -DENABLE_PYTHON=ON \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+          cmake --build b -j3
+          ccache --show-stats
+
+      # Every image test writes its render to b/tests/output/<test>/<file>-actual.png.
+      # Failing tests are expected when a render changes, so they don't stop the job.
+      - name: Render tests
+        working-directory: b
+        run: |
+          ctest -j4 --output-on-failure > ctest.log 2>&1 || true
+          ctest -j4 -C Examples > ctest-examples.log 2>&1 || true
+          tail -5 ctest.log ctest-examples.log
+
+      - name: Collect images
+        run: |
+          cd b/tests/output
+          find . -name '*-actual.png' | while read -r f; do
+            out="$GITHUB_WORKSPACE/visualci-out/${f#./}"
+            mkdir -p "$(dirname "$out")"
+            cp "$f" "${out%-actual.png}.png"
+          done
+          find "$GITHUB_WORKSPACE/visualci-out" -name '*.png' | wc -l
+
+      - uses: DocSpring/visualci/clients/github-action@v0.2.33
+        with:
+          token: ${{ secrets.VISUALCI_TOKEN }}
+          upload: visualci-out
